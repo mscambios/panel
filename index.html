@@ -126,7 +126,8 @@ function modelo(){
     const c=cli[a.cliente]||null;
     const est=String(a.estado||'Activa');
     const bloq=/bloq|pausa/i.test(est), conf=/confirm/i.test(est);
-    const x={...a,lim:Number(a.limite)||0,cli:c,bloq,conf,
+    const per=a.periodo||(Number(a.limite)?'Mensual':'');
+    const x={...a,lim:Number(a.limite)||0,per,cli:c,bloq,conf,
       estadoTxt:bloq?est:(c?'En uso':(conf?'A confirmar':'Disponible')),
       estadoCls:bloq?'er':(c?'uso':(conf?'wa':'ok')),
       op:a.operador||(c&&c.operador)||''};
@@ -142,6 +143,7 @@ function modelo(){
 }
 const nomCta=a=>(a.titular?esc(a.titular):FALTA)+'<span class="s">'+esc(a.banco||'sin banco')+'</span>';
 const mes=c=>c.h&&c.h.mes?c.h.mes:0;
+const txtLim=a=>a.per==='Sin límite'?'<span class="tag ok">Sin límite</span>':(a.lim?'$ '+M(a.lim)+(a.per==='Diario'?' por día':' por mes'):FALTA);
 
 // ── Pintar ──
 function pintar(){
@@ -163,13 +165,13 @@ function pintar(){
     if(q)cs=cs.filter(a=>[a.titular,a.banco,a.op,a.notas,a.cli&&a.cli.cliente].join(' ').toLowerCase().includes(q));
     const ord={Disponible:0,'En uso':1,'A confirmar':2};
     cs.sort((x,y)=>((ord[x.estadoTxt]??3)-(ord[y.estadoTxt]??3))||String(x.banco).localeCompare(y.banco)||String(x.titular).localeCompare(y.titular));
-    $('vista').innerHTML=cs.length?'<table><thead><tr><th>Cuenta</th><th>Cliente que la usa</th><th>Operador</th><th class="num">Límite mensual</th><th>Estado</th></tr></thead><tbody>'
+    $('vista').innerHTML=cs.length?'<table><thead><tr><th>Cuenta</th><th>Cliente que la usa</th><th>Operador</th><th class="num">Límite</th><th>Estado</th></tr></thead><tbody>'
       +cs.map(a=>{
         const uso=a.cli&&mes(a.cli)?mes(a.cli)*cot:0;
         return '<tr onclick="editarCuenta('+q1(a.id)+')"><td>'+nomCta(a)+'</td>'
         +'<td>'+(a.cli?'<b>'+esc(a.cli.cliente)+'</b>'+(uso?'<span class="s">mueve ≈ '+M(uso)+'/mes</span>':''):'<span class="s">—</span>')+'</td>'
         +'<td>'+(a.op?esc(a.op):(a.cli?FALTA:'<span class="s">—</span>'))+'</td>'
-        +'<td class="num">'+(a.lim?'$ '+M(a.lim):FALTA)+'</td>'
+        +'<td class="num">'+txtLim(a)+'</td>'
         +'<td><span class="tag '+a.estadoCls+'">'+esc(a.estadoTxt)+'</span></td></tr>'}).join('')+'</tbody></table>'
       :'<div class="empty">No hay cuentas con ese filtro.</div>';
     $('pie').innerHTML='Tocá una fila para editarla. Una cuenta sin cliente queda <b>Disponible</b>.';
@@ -254,19 +256,23 @@ function editarCuenta(id,clientePre){
   abrir('<h3>'+(id?'Editar cuenta':'Nueva cuenta')+'</h3>'
    +'<div class="f"><label>Titular (a nombre de quién está)</label><input id="c_tit" value="'+esc(a.titular)+'" placeholder="Ej.: Ivan Vivas"></div>'
    +'<div class="row2"><div class="f"><label>Banco o plataforma</label><input id="c_ban" list="bancos" value="'+esc(a.banco)+'"><datalist id="bancos">'+opciones(bancos)+'</datalist></div>'
-   +'<div class="f"><label>Límite mensual (millones de $)</label><input id="c_lim" type="number" step="0.1" min="0" value="'+(a.limite?Number(a.limite)/1e6:'')+'"></div></div>'
+   +'<div class="f"><label>Límite</label><div class="row2" style="gap:6px"><select id="c_per" onchange="perCambio()">'+opciones([{v:'',t:'A completar'},{v:'Mensual',t:'Por mes'},{v:'Diario',t:'Por día'},{v:'Sin límite',t:'Sin límite'}],a.periodo||(Number(a.limite)?'Mensual':''))+'</select>'
+   +'<input id="c_lim" type="number" step="0.1" min="0" placeholder="millones de $" value="'+(a.limite?Number(a.limite)/1e6:'')+'"></div></div></div>'
    +'<div class="row2"><div class="f"><label>Cliente que la usa</label><select id="c_cli">'+opciones(clis,a.cliente,'Ninguno (disponible)')+'</select></div>'
    +'<div class="f"><label>Operador</label><select id="c_op">'+opciones(listaOps(a.operador),a.operador,'—')+'</select></div></div>'
    +'<div class="row2"><div class="f"><label>Estado</label><select id="c_est">'+opciones([{v:'Activa',t:'Activa'},{v:'A confirmar',t:'A confirmar'},{v:'Pausada',t:'Pausada'},{v:'Bloqueada',t:'Bloqueada'}],a.estado||'Activa')+'</select></div>'
    +'<div class="f"><label>¿Sirve para bot?</label><select id="c_bot">'+opciones(['Sí','No'],a.bot,'—')+'</select></div></div>'
    +'<div class="f"><label>Notas (alias, CVU, lo que sirva)</label><textarea id="c_not" rows="2">'+esc(a.notas)+'</textarea></div>'
    +'<div class="acts">'+(id?'<button class="del" onclick="borrarDe(\'Cuentas\','+q1(id)+',\'esta cuenta\')">Borrar</button>':'')+'<span class="sp"></span><button onclick="cerrar()">Cancelar</button><button class="pri" id="btnOk" onclick="okCuenta('+q1(id||'')+')">Guardar</button></div>');
+  if(!SOLO())perCambio();
 }
+function perCambio(){const p=val('c_per');$('c_lim').disabled=p==='Sin límite'||p==='';if($('c_lim').disabled)$('c_lim').value=''}
 function okCuenta(id){
   if(!val('c_tit')&&!val('c_ban'))return alert('Poné al menos el titular o el banco.');
   const a=D.cuentas.find(x=>x.id===id)||{};
-  const lim=val('c_lim');
-  guardarEn('Cuentas',{id:id||'',titular:val('c_tit'),banco:val('c_ban'),tipo:a.tipo||'',bot:val('c_bot'),limite:lim?Math.round(Number(lim.replace(',','.'))*1e6):'',estado:val('c_est'),notas:val('c_not'),cliente:val('c_cli'),operador:val('c_op')},'Cuenta guardada');
+  const per=val('c_per'),lim=per==='Sin límite'?'':val('c_lim');
+  if((per==='Mensual'||per==='Diario')&&!lim)return alert('Poné el monto del límite en millones.');
+  guardarEn('Cuentas',{id:id||'',titular:val('c_tit'),banco:val('c_ban'),tipo:a.tipo||'',bot:val('c_bot'),limite:lim?Math.round(Number(lim.replace(',','.'))*1e6):'',periodo:per,estado:val('c_est'),notas:val('c_not'),cliente:val('c_cli'),operador:val('c_op')},'Cuenta guardada');
 }
 
 function editarCliente(id){
