@@ -17,8 +17,8 @@
 .top svg.ic{width:44px;height:44px;flex:none}
 .top .br{flex:1;min-width:0}.top .br b{display:block;font-size:17px;letter-spacing:.06em}.top .br span{font-size:12.5px;color:#aab4dd}
 .top .yo{background:rgba(255,255,255,.1);color:#fff;border:0;border-radius:8px;padding:7px 12px;cursor:pointer;font:inherit}
-.tabs{max-width:1040px;margin:0 auto;padding:10px 16px 0;display:flex;gap:4px}
-.tab{background:none;border:0;color:#c4cbea;font:inherit;font-weight:600;padding:10px 16px;border-radius:10px 10px 0 0;cursor:pointer}
+.tabs{max-width:1040px;margin:0 auto;padding:10px 16px 0;display:flex;gap:4px;overflow-x:auto;scrollbar-width:none}
+.tab{white-space:nowrap;flex:none;background:none;border:0;color:#c4cbea;font:inherit;font-weight:600;padding:10px 16px;border-radius:10px 10px 0 0;cursor:pointer}
 .tab .n{font-weight:500;opacity:.7;margin-left:4px}
 .tab.on{background:var(--bg);color:var(--nv)}
 .wrap{max-width:1040px;margin:0 auto;padding:16px 16px 60px}
@@ -83,7 +83,6 @@ dialog::backdrop{background:rgba(15,23,42,.4)}
     <div class="in">
       <svg class="ic" viewBox="176 144 148 148"><use href="#logo"/></svg>
       <div class="br"><b>MS CAMBIOS</b><span>Panel de cuentas, clientes y operadores</span></div>
-      <button class="yo" id="btnAdmin" onclick="verAdmin()" style="display:none">Usuarios</button>
       <button class="yo" id="btnYo" onclick="menuYo()">Mi cuenta</button>
     </div>
     <div class="tabs" id="tabs"></div>
@@ -116,7 +115,7 @@ function toast(t){const e=$('toast');e.textContent=t;e.classList.add('on');setTi
 const clave=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\(.*?\)/g,'').replace(/[^a-z0-9]/g,'');
 
 function cargar(forzar){
-  api('obtenerDatos',!!forzar).then(d=>{D=d;pintar()},e=>{$('vista').innerHTML='<div class="empty">No se pudo leer: '+esc(e.message)+'</div>'});
+  api('obtenerDatos',!!forzar).then(d=>{const prim=!D;D=d;pintar();if(prim||TAB==='usuarios')cargarUsuarios()},e=>{$('vista').innerHTML='<div class="empty">No se pudo leer: '+esc(e.message)+'</div>'});
 }
 
 // ── Modelo ──
@@ -147,11 +146,13 @@ const mes=c=>c.h&&c.h.mes?c.h.mes:0;
 // ── Pintar ──
 function pintar(){
   if(!D)return;
-  $('btnAdmin').style.display=D.yo&&D.yo.rol==='Admin'?'':'none';$('btnYo').textContent=(D.yo&&D.yo.nombre)||'Mi cuenta';
+  $('btnYo').textContent=(D.yo&&D.yo.nombre)||'Mi cuenta';
+  if(TAB==='usuarios'&&!ADMIN())TAB='cuentas';
   const m=modelo();
-  $('tabs').innerHTML=[['cuentas','Cuentas',m.cs.length],['clientes','Clientes',m.cli.length],['operadores','Operadores',m.ops.length]]
+  $('tabs').innerHTML=[['cuentas','Cuentas',m.cs.length],['clientes','Clientes',m.cli.length],['operadores','Operadores',m.ops.length]].concat(ADMIN()?[['usuarios','Usuarios y admins',UL.length||'']]:[])
     .map(t=>'<button class="tab'+(TAB===t[0]?' on':'')+'" onclick="TAB=\''+t[0]+'\';FIL=\'todas\';pintar()">'+t[1]+'<span class="n">'+t[2]+'</span></button>').join('');
-  $('btnNuevo').textContent={cuentas:'+ Nueva cuenta',clientes:'+ Nuevo cliente',operadores:'+ Nuevo operador'}[TAB];
+  $('btnNuevo').textContent={cuentas:'+ Nueva cuenta',clientes:'+ Nuevo cliente',operadores:'+ Nuevo operador',usuarios:'+ Nuevo usuario'}[TAB];
+  $('btnNuevo').style.display=SOLO()&&TAB!=='usuarios'?'none':'';
   const q=$('q').value.trim().toLowerCase();
   const cot=D.config.cotizacion;
   if(TAB==='cuentas'){
@@ -202,13 +203,37 @@ function pintar(){
       :'<div class="empty">No hay operadores.</div>';
     $('pie').innerHTML='';
   }
+  if(TAB==='usuarios'){
+    $('chips').innerHTML='';
+    let us=UL.slice();
+    if(q)us=us.filter(u=>[u.nombre,u.email,u.rol].join(' ').toLowerCase().includes(q));
+    const ord={Admin:0,Equipo:1,Visualizador:2};
+    us.sort((a,b)=>(ord[a.rol]??3)-(ord[b.rol]??3)||String(a.nombre).localeCompare(b.nombre));
+    const cls={Admin:'uso',Equipo:'ok',Visualizador:''};
+    $('vista').innerHTML=!ULok?'<div class="load">Cargando usuarios…</div>':(us.length?'<table><thead><tr><th>Usuario</th><th>Rol</th><th>Estado</th><th>Último ingreso</th></tr></thead><tbody>'
+      +us.map(u=>'<tr onclick="editarUsuario('+q1(u.email)+')"><td><b>'+esc(u.nombre||u.email)+'</b><span class="s">'+esc(u.email)+'</span></td>'
+        +'<td><span class="tag '+(cls[u.rol]||'')+'">'+esc(u.rol)+'</span></td>'
+        +'<td>'+(u.activo?(u.sinClave?'<span class="falta">sin contraseña</span>':'Activo'):'<span class="tag er">Inactivo</span>')+'</td>'
+        +'<td>'+esc(u.ultimo||'—')+'</td></tr>').join('')+'</tbody></table>':'<div class="empty">No hay usuarios.</div>');
+    $('pie').innerHTML='<b>Admin</b>: ve, edita y crea usuarios · <b>Equipo</b>: ve y edita · <b>Visualizador</b>: solo mira, no puede cambiar nada.';
+  }
   etiquetar();
 }
 function etiquetar(){document.querySelectorAll('#vista table').forEach(t=>{const h=[...t.querySelectorAll('th')].map(x=>x.textContent);t.querySelectorAll('tbody tr').forEach(r=>[...r.children].forEach((td,i)=>td.setAttribute('data-l',h[i]||'')))})}
-function nuevo(){({cuentas:()=>editarCuenta(),clientes:()=>editarCliente(),operadores:()=>editarOperador()})[TAB]()}
+const ADMIN=()=>!!(D&&D.yo&&D.yo.rol==='Admin');
+const SOLO=()=>!!(D&&D.yo&&D.yo.rol==='Visualizador');
+function nuevo(){({cuentas:()=>editarCuenta(),clientes:()=>editarCliente(),operadores:()=>editarOperador(),usuarios:()=>editarUsuario()})[TAB]()}
 
 // ── Formularios ──
-function abrir(html,ancho){$('dlgc').innerHTML=html;$('dlg').classList.toggle('ancho',!!ancho);if(!$('dlg').open)$('dlg').showModal()}
+function abrir(html,ancho,libre){
+  $('dlgc').innerHTML=html;$('dlg').classList.toggle('ancho',!!ancho);
+  if(SOLO()&&!libre){
+    $('dlgc').querySelectorAll('input,select,textarea').forEach(e=>e.disabled=true);
+    $('dlgc').querySelectorAll('#btnOk,.del,[onclick^="asignarCuenta"]').forEach(e=>e.remove());
+    const h=$('dlgc').querySelector('h3');if(h)h.insertAdjacentHTML('beforeend',' <span class="tag">solo lectura</span>');
+  }
+  if(!$('dlg').open)$('dlg').showModal();
+}
 function cerrar(){$('dlg').close()}
 function val(id){return $(id).value.trim()}
 function opciones(arr,sel,vacio){return (vacio!=null?'<option value="">'+esc(vacio)+'</option>':'')+arr.map(o=>{const v=typeof o==='string'?o:o.v,t=typeof o==='string'?o:o.t;return '<option value="'+esc(v)+'"'+(String(v)===String(sel)?' selected':'')+'>'+esc(t)+'</option>'}).join('')}
@@ -301,6 +326,7 @@ function okOperador(id){
   guardarEn('Operadores',{id:id||'',nombre:val('o_nom'),contacto:val('o_con'),notas:val('o_not'),_antes:antes},'Operador guardado');
 }
 function cambiarCotiz(){
+  if(SOLO())return;
   const v=prompt('Cotización para pasar de USDT a pesos (pesos por 1 USDT):',D.config.cotizacion);
   if(!v||isNaN(Number(v.replace(',','.'))))return;
   api('guardarCotizacion',Number(v.replace(',','.'))).then(()=>{toast('Cotización actualizada');cargar()},e=>alert(e.message));
@@ -321,7 +347,7 @@ function api(fn,...args){
     throw e});
 }
 function sinSesion(msg){
-  guardarTK(null);D=null;
+  guardarTK(null);D=null;UL=[];ULok=false;TAB='cuentas';
   if($('dlg').open)cerrar();
   $('app').style.display='none';$('ingreso').style.display='';
   $('ingreso').innerHTML='<form class="lbox" onsubmit="entrar(event)"><div class="lg"><svg viewBox="110 140 280 216"><use href="#logo"/></svg></div><h2>Panel de Cuentas</h2><p>Entrá con tu correo y tu contraseña</p>'
@@ -347,7 +373,7 @@ function menuYo(){
   abrir('<h3>Mi cuenta</h3><p style="margin:0 0 12px;color:var(--mu)">'+esc(y.nombre||'')+' · '+esc(y.email||'')+' · '+esc(y.rol||'')+'</p>'
    +'<div class="f"><label>Contraseña actual</label><input id="y_a" type="password" autocomplete="current-password"></div>'
    +'<div class="f"><label>Contraseña nueva (mínimo 8 caracteres)</label><input id="y_n" type="password" autocomplete="new-password"></div>'
-   +'<div class="acts"><button class="del" onclick="salir()">Salir</button><span class="sp"></span><button onclick="cerrar()">Cerrar</button><button class="pri" id="btnOk" onclick="okClave()">Cambiar contraseña</button></div>');
+   +'<div class="acts"><button class="del" onclick="salir()">Salir</button><span class="sp"></span><button onclick="cerrar()">Cerrar</button><button class="pri" id="btnOk" onclick="okClave()">Cambiar contraseña</button></div>',false,true);
 }
 function okClave(){
   if(!val('y_a')||!val('y_n'))return alert('Completá las dos contraseñas.');
@@ -356,34 +382,29 @@ function okClave(){
 }
 
 // ── Admin: usuarios del panel ──
-let UL=[];
-function verAdmin(){
-  abrir('<h3>Usuarios del panel</h3><div id="ulist" class="load">Cargando…</div><div class="acts"><button class="pri" onclick="editarUsuario()">+ Usuario</button><span class="sp"></span><button onclick="cerrar()">Cerrar</button></div>',true);
-  api('listarUsuarios').then(us=>{
-    UL=us;
-    $('ulist').className='';
-    $('ulist').innerHTML='<table class="utab"><tr><th>Nombre</th><th>Correo</th><th>Rol</th><th>Último ingreso</th><th></th></tr>'+us.map(u=>'<tr'+(u.activo?'':' style="opacity:.5"')+'><td>'+esc(u.nombre)+'</td><td>'+esc(u.email)+'</td><td>'+esc(u.rol)+(u.activo?'':' · inactivo')+(u.sinClave?' · <span class="falta">todavía no entró</span>':'')+'</td><td>'+esc(u.ultimo||'—')+'</td><td><button onclick="editarUsuario('+q1(u.email)+')">editar</button></td></tr>').join('')+'</table>';
-  },e=>{$('ulist').textContent=e.message});
-}
+let UL=[],ULok=false;
+function cargarUsuarios(){if(!ADMIN())return;api('listarUsuarios').then(us=>{UL=us;ULok=true;pintar()},e=>toast(e.message))}
+function verAdmin(){TAB='usuarios';pintar();cargarUsuarios()}
 function editarUsuario(email){
   const u=UL.find(x=>x.email===email)||{rol:'Equipo',activo:true};
   abrir('<h3>'+(email?'Editar usuario':'Nuevo usuario')+'</h3>'
-   +'<div class="f"><label>Nombre</label><input id="u_no" value="'+esc(u.nombre)+'"></div>'
-   +'<div class="f"><label>Correo</label><input id="u_em" type="email" value="'+esc(u.email)+'"></div>'
-   +'<div class="row2"><div class="f"><label>Rol</label><select id="u_ro">'+opciones([{v:'Equipo',t:'Equipo (ve y edita)'},{v:'Admin',t:'Admin (además crea usuarios)'}],u.rol)+'</select></div>'
+   +'<div class="row2"><div class="f"><label>Nombre</label><input id="u_no" value="'+esc(u.nombre)+'"></div>'
+   +'<div class="f"><label>Correo</label><input id="u_em" type="email" value="'+esc(u.email)+'"></div></div>'
+   +'<div class="row2"><div class="f"><label>Rol</label><select id="u_ro">'+opciones([{v:'Admin',t:'Admin (todo, también usuarios)'},{v:'Equipo',t:'Equipo (ve y edita)'},{v:'Visualizador',t:'Visualizador (solo mira)'}],u.rol)+'</select></div>'
    +'<div class="f"><label>Estado</label><select id="u_ac">'+opciones([{v:'1',t:'Activo'},{v:'0',t:'Inactivo (no puede entrar)'}],u.activo?'1':'0')+'</select></div></div>'
-   +'<div class="f"><label>'+(email?'Contraseña nueva (dejala vacía para no cambiarla)':'Contraseña inicial (mínimo 8 caracteres)')+'</label><input id="u_pw" type="password" autocomplete="new-password"></div>'
-   +'<div class="acts">'+(email?'<button class="del" onclick="borrarUsr('+q1(email)+')">Borrar</button>':'')+'<span class="sp"></span><button onclick="verAdmin()">Volver</button><button class="pri" id="btnOk" onclick="okUsuario('+q1(email||'')+')">Guardar</button></div>');
+   +'<div class="f"><label>'+(email?'Contraseña nueva (dejala vacía para no cambiarla)':'Contraseña (mínimo 8 caracteres)')+'</label><input id="u_pw" type="text" autocomplete="off" spellcheck="false"></div>'
+   +'<div class="acts">'+(email?'<button class="del" onclick="borrarUsr('+q1(email)+')">Borrar</button>':'')+'<span class="sp"></span><button onclick="cerrar()">Cancelar</button><button class="pri" id="btnOk" onclick="okUsuario('+q1(email||'')+')">Guardar</button></div>',true,true);
 }
 function okUsuario(antes){
   if(!val('u_em'))return alert('Falta el correo.');
+  if(!antes&&!$('u_pw').value)return alert('Poné una contraseña.');
   $('btnOk').disabled=true;
   api('guardarUsuario',{emailAntes:antes,email:val('u_em'),nombre:val('u_no'),rol:val('u_ro'),activo:val('u_ac')==='1',clave:$('u_pw').value})
-    .then(()=>{toast('Usuario guardado');verAdmin()},e=>{$('btnOk').disabled=false;alert(e.message)});
+    .then(()=>{cerrar();toast('Usuario guardado');cargarUsuarios()},e=>{$('btnOk').disabled=false;alert(e.message)});
 }
 function borrarUsr(email){
   if(!confirm('¿Borrar el usuario '+email+'? Ya no va a poder entrar al panel.'))return;
-  api('borrarUsuario',email).then(()=>{toast('Usuario borrado');verAdmin()},e=>alert(e.message));
+  api('borrarUsuario',email).then(()=>{cerrar();toast('Usuario borrado');cargarUsuarios()},e=>alert(e.message));
 }
 
 if(TK)arrancar();else sinSesion();
