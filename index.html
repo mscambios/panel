@@ -63,6 +63,13 @@ dialog::backdrop{background:rgba(15,23,42,.4)}
 .lbox h2{margin:0 0 4px;font-size:19px}.lbox p{margin:0 0 16px;color:var(--mu);font-size:13px}
 .lbox .f{text-align:left}.lbox .err{color:var(--er);font-size:13px;min-height:18px;margin:4px 0 8px}
 .lbox button{width:100%}
+.ck{display:inline-flex;align-items:center;margin:0 10px 0 -2px;vertical-align:top;cursor:pointer}.ck input{width:17px;height:17px;margin:0;cursor:pointer;accent-color:var(--nv)}
+td.ac,th.ac{width:1%;text-align:right;white-space:nowrap}
+button.tacho{border:1px solid #f3c7c2;background:#fff;color:var(--er);padding:5px 10px;font-size:13px}button.tacho:hover{background:var(--erb);border-color:var(--er)}
+button.del{border-color:#f3c7c2;font-weight:600}button.del:hover{background:var(--erb);border-color:var(--er)}
+tr.sel td{background:#eef4ff}
+.selbar{position:sticky;top:0;z-index:5;display:none;align-items:center;gap:10px;background:var(--nv);color:#fff;border-radius:12px;padding:10px 14px;margin-bottom:12px;box-shadow:0 6px 18px rgba(30,37,81,.25)}
+.selbar.on{display:flex}.selbar b{flex:1}.selbar button{border:0}.selbar button.borra{background:var(--er);color:#fff;font-weight:600}
 .utab{border:0}.utab td,.utab th{padding:7px 6px;font-size:13px}
 @media(max-width:700px){.bar input{max-width:none}.tab{padding:9px 10px}.top .br span{display:none}
  table,tbody,tr,td{display:block;width:100%}table{background:none;border:0}thead{display:none}
@@ -70,7 +77,7 @@ dialog::backdrop{background:rgba(15,23,42,.4)}
  td{border:0;padding:4px 14px;display:flex;gap:10px;justify-content:space-between;text-align:right}
  td:before{content:attr(data-l);color:var(--mu);font-size:12px;text-align:left;flex:none;padding-top:1px}
  td:first-child{text-align:left;display:block;font-size:15px}td:first-child:before{display:none}
- td.num{text-align:right}.utab td{display:table-cell}.utab tr{display:table-row}.utab{display:table}}
+ td.num{text-align:right}td.ac{width:100%;justify-content:flex-end;padding-top:8px}td.ac:before{display:none}.utab td{display:table-cell}.utab tr{display:table-row}.utab{display:table}}
 </style>
 </head>
 <body>
@@ -94,6 +101,7 @@ dialog::backdrop{background:rgba(15,23,42,.4)}
       <span class="sp"></span>
       <button class="pri" id="btnNuevo" onclick="nuevo()">+ Nueva cuenta</button>
     </div>
+    <div class="selbar" id="selbar"><b id="seltxt"></b><button onclick="limpiarSel()">Cancelar</button><button class="borra" onclick="borrarSel()">🗑 Eliminar seleccionadas</button></div>
     <div id="vista"><div class="load">Leyendo la planilla y el dashboard de ECOMM…</div></div>
     <div class="nota" id="pie"></div>
   </div>
@@ -103,7 +111,7 @@ dialog::backdrop{background:rgba(15,23,42,.4)}
 <div class="toast" id="toast"></div>
 
 <script>
-let D=null, TAB='cuentas', FIL='todas';
+let D=null, TAB='cuentas', FIL='todas', SEL=new Set(), VIS=[], ULT=-1;
 const $=id=>document.getElementById(id);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const q1=s=>"'"+String(s).replace(/\\/g,'\\\\').replace(/'/g,"\\'")+"'";
@@ -154,7 +162,7 @@ function pintar(){
   if(TAB==='usuarios'&&!ADMIN())TAB='cuentas';
   const m=modelo();
   $('tabs').innerHTML=[['cuentas','Cuentas',m.cs.length],['clientes','Clientes',m.cli.length],['operadores','Operadores',m.ops.length]].concat(ADMIN()?[['usuarios','Usuarios y admins',UL.length||'']]:[])
-    .map(t=>'<button class="tab'+(TAB===t[0]?' on':'')+'" onclick="TAB=\''+t[0]+'\';FIL=\'todas\';pintar()">'+t[1]+'<span class="n">'+t[2]+'</span></button>').join('');
+    .map(t=>'<button class="tab'+(TAB===t[0]?' on':'')+'" onclick="TAB=\''+t[0]+'\';FIL=\'todas\';SEL.clear();pintar()">'+t[1]+'<span class="n">'+t[2]+'</span></button>').join('');
   $('btnNuevo').textContent={cuentas:'+ Nueva cuenta',clientes:'+ Nuevo cliente',operadores:'+ Nuevo operador',usuarios:'+ Nuevo usuario'}[TAB];
   $('btnNuevo').style.display=SOLO()&&TAB!=='usuarios'?'none':'';
   const q=$('q').value.trim().toLowerCase();
@@ -167,16 +175,16 @@ function pintar(){
     if(q)cs=cs.filter(a=>[a.titular,a.banco,a.op,a.notas,a.cli&&a.cli.cliente].join(' ').toLowerCase().includes(q));
     const ord={Disponible:0,'En uso':1,'A confirmar':2};
     cs.sort((x,y)=>((ord[x.estadoTxt]??3)-(ord[y.estadoTxt]??3))||String(x.banco).localeCompare(y.banco)||String(x.titular).localeCompare(y.titular));
-    $('vista').innerHTML=cs.length?'<table><thead><tr><th>Cuenta</th><th>Cliente que la usa</th><th>Operador</th><th class="num">Límite</th><th>Estado</th></tr></thead><tbody>'
+    $('vista').innerHTML=cs.length?'<table><thead><tr><th>'+ckTodas(cs.map(a=>a.id))+'Cuenta</th><th>Cliente que la usa</th><th>Operador</th><th class="num">Límite</th><th>Estado</th>'+thAc()+'</tr></thead><tbody>'
       +cs.map(a=>{
         const uso=a.cli&&mes(a.cli)?mes(a.cli)*cot:0;
-        return '<tr onclick="editarCuenta('+q1(a.id)+')"><td>'+nomCta(a)+'</td>'
+        return '<tr'+trSel(a.id)+' onclick="editarCuenta('+q1(a.id)+')"><td>'+ck(a.id)+nomCta(a)+'</td>'
         +'<td>'+(a.cli?'<b>'+esc(a.cli.cliente)+'</b>'+(uso?'<span class="s">mueve ≈ '+M(uso)+'/mes</span>':''):'<span class="s">—</span>')+'</td>'
         +'<td>'+(a.op?txtOp(a.op):(a.cli?FALTA:'<span class="s">—</span>'))+'</td>'
         +'<td class="num">'+txtLim(a)+'</td>'
-        +'<td><span class="tag '+a.estadoCls+'">'+esc(a.estadoTxt)+'</span></td></tr>'}).join('')+'</tbody></table>'
+        +'<td><span class="tag '+a.estadoCls+'">'+esc(a.estadoTxt)+'</span></td>'+tdAc(a.id)+'</tr>'}).join('')+'</tbody></table>'
       :'<div class="empty">No hay cuentas con ese filtro.</div>';
-    $('pie').innerHTML='Tocá una fila para editarla. Una cuenta sin cliente queda <b>Disponible</b>.';
+    $('pie').innerHTML='Tocá una fila para editarla. Una cuenta sin cliente queda <b>Disponible</b>.'+(SOLO()?'':' Para eliminar varias, marcá las casillas (con Shift marcás un rango) y tocá <b>Eliminar seleccionadas</b>.');
   }
   if(TAB==='clientes'){
     $('chips').innerHTML='';
@@ -185,11 +193,11 @@ function pintar(){
     cs.sort((x,y)=>mes(y)-mes(x)||String(x.cliente).localeCompare(y.cliente));
     const tot=m.cli.reduce((s,c)=>s+mes(c),0);
     $('vista').innerHTML='<div class="res"><div class="kpi"><b>'+m.cli.length+'</b><span>clientes</span></div><div class="kpi"><b>'+U(tot)+' USDT</b><span>mueven por mes entre todos (≈ $ '+M(tot*cot)+')</span></div></div>'
-      +(cs.length?'<table><thead><tr><th>Cliente</th><th>Operador</th><th>Cuenta</th><th class="num">Mueve por mes</th></tr></thead><tbody>'
-      +cs.map(c=>'<tr onclick="editarCliente('+q1(c.id)+')"><td><b>'+esc(c.cliente)+'</b>'+(c.h&&!c.h.activoUltimoMes?'<span class="s">sin movimiento en '+esc(D.hist.ultimoMes)+'</span>':'')+'</td>'
+      +(cs.length?'<table><thead><tr><th>'+ckTodas(cs.map(c=>c.id))+'Cliente</th><th>Operador</th><th>Cuenta</th><th class="num">Mueve por mes</th>'+thAc()+'</tr></thead><tbody>'
+      +cs.map(c=>'<tr'+trSel(c.id)+' onclick="editarCliente('+q1(c.id)+')"><td>'+ck(c.id)+'<b>'+esc(c.cliente)+'</b>'+(c.h&&!c.h.activoUltimoMes?'<span class="s">sin movimiento en '+esc(D.hist.ultimoMes)+'</span>':'')+'</td>'
         +'<td>'+(c.operador?txtOp(c.operador):FALTA)+'</td>'
         +'<td>'+(c.cuentas.length?c.cuentas.map(a=>(a.titular?esc(a.titular):'<span class="falta">titular sin cargar</span>')+'<span class="s">'+esc(a.banco)+'</span>').join(''):'<span class="falta">sin cuenta</span>')+'</td>'
-        +'<td class="num">'+(mes(c)?'<b>'+U(mes(c))+' USDT</b><span class="s">≈ $ '+M(mes(c)*cot)+'</span>':(c.h?'0':'<span class="s">sin datos en ECOMM</span>'))+'</td></tr>').join('')+'</tbody></table>'
+        +'<td class="num">'+(mes(c)?'<b>'+U(mes(c))+' USDT</b><span class="s">≈ $ '+M(mes(c)*cot)+'</span>':(c.h?'0':'<span class="s">sin datos en ECOMM</span>'))+'</td>'+tdAc(c.id)+'</tr>').join('')+'</tbody></table>'
       :'<div class="empty">No hay clientes con esa búsqueda.</div>');
     $('pie').innerHTML='"Mueve por mes" = promedio de los últimos 3 meses con movimiento en ECOMM (volumen liquidado en USDT). En pesos a <a href="#" onclick="cambiarCotiz();return false">1 USDT = $ '+U(cot)+'</a>. Leído '+esc(D.leidoA)+' · <a href="#" onclick="cargar(true);toast(\'Releyendo ECOMM…\');return false">releer ECOMM</a>';
   }
@@ -198,12 +206,12 @@ function pintar(){
     let os=m.ops.slice();
     if(q)os=os.filter(o=>[o.nombre,o.contacto,...o.clientes.map(c=>c.cliente)].join(' ').toLowerCase().includes(q));
     os.sort((x,y)=>y.clientes.length-x.clientes.length||String(x.nombre).localeCompare(y.nombre));
-    $('vista').innerHTML=os.length?'<table><thead><tr><th>Operador</th><th>Clientes</th><th>Cuentas</th><th class="num">Mueven por mes</th></tr></thead><tbody>'
+    $('vista').innerHTML=os.length?'<table><thead><tr><th>'+ckTodas(os.map(o=>o.id).filter(Boolean))+'Operador</th><th>Clientes</th><th>Cuentas</th><th class="num">Mueven por mes</th>'+thAc()+'</tr></thead><tbody>'
       +os.map(o=>{const v=o.clientes.reduce((s,c)=>s+mes(c),0);
-        return '<tr onclick="editarOperador('+q1(o.id||'')+','+q1(o.nombre)+')"><td><b>'+esc(o.nombre)+'</b>'+(o.contacto?'<span class="s">'+esc(o.contacto)+'</span>':'')+'</td>'
+        return '<tr'+trSel(o.id)+' onclick="editarOperador('+q1(o.id||'')+','+q1(o.nombre)+')"><td>'+ck(o.id)+'<b>'+esc(o.nombre)+'</b>'+(o.contacto?'<span class="s">'+esc(o.contacto)+'</span>':'')+'</td>'
         +'<td>'+(o.clientes.length?esc(o.clientes.map(c=>c.cliente).join(', ')):'<span class="s">—</span>')+'</td>'
         +'<td>'+o.cuentas.length+(o.cuentas.filter(a=>a.estadoTxt==='Disponible').length?' <span class="tag ok">'+o.cuentas.filter(a=>a.estadoTxt==='Disponible').length+' libre</span>':'')+'</td>'
-        +'<td class="num">'+(v?U(v)+' USDT':'—')+'</td></tr>'}).join('')+'</tbody></table>'
+        +'<td class="num">'+(v?U(v)+' USDT':'—')+'</td>'+tdAc(o.id)+'</tr>'}).join('')+'</tbody></table>'
       :'<div class="empty">No hay operadores.</div>';
     $('pie').innerHTML='';
   }
@@ -221,7 +229,38 @@ function pintar(){
         +'<td>'+esc(u.ultimo||'—')+'</td></tr>').join('')+'</tbody></table>':'<div class="empty">No hay usuarios.</div>');
     $('pie').innerHTML='<b>Admin</b>: ve, edita y crea usuarios · <b>Equipo</b>: ve y edita · <b>Visualizador</b>: solo mira, no puede cambiar nada.';
   }
-  etiquetar();
+  etiquetar();barraSel();
+}
+// ── Selección y borrado de varias filas ──
+const TABLA=()=>({cuentas:'Cuentas',clientes:'Clientes',operadores:'Operadores'})[TAB];
+const PUEDE=()=>!SOLO()&&!!TABLA();
+function ck(id){if(!PUEDE())return '';if(!id)return '<span class="ck"><input type="checkbox" disabled title="Este operador no está cargado como fila"></span>';VIS.push(id);const i=VIS.length-1;
+  return '<label class="ck" onclick="event.stopPropagation()"><input type="checkbox"'+(SEL.has(id)?' checked':'')+' onclick="tSel(event,'+i+')"></label>'}
+function ckTodas(ids){VIS=[];if(!PUEDE()||!ids.length)return '';const t=ids.every(i=>SEL.has(i));
+  return '<label class="ck" onclick="event.stopPropagation()" title="Marcar todas"><input type="checkbox"'+(t?' checked':'')+' onclick="tTodas(this.checked)"></label>'}
+const thAc=()=>PUEDE()?'<th class="ac"></th>':'';
+const tdAc=id=>PUEDE()?'<td class="ac">'+(id?'<button class="tacho" title="Eliminar" onclick="event.stopPropagation();borrarIds(['+q1(id)+'])">🗑 Eliminar</button>':'')+'</td>':'';
+const trSel=id=>id&&SEL.has(id)?' class="sel"':'';
+function tSel(ev,i){const on=ev.target.checked;
+  if(ev.shiftKey&&ULT>=0){const a=Math.min(ULT,i),b=Math.max(ULT,i);for(let k=a;k<=b;k++)on?SEL.add(VIS[k]):SEL.delete(VIS[k])}
+  else on?SEL.add(VIS[i]):SEL.delete(VIS[i]);
+  ULT=i;pintar()}
+function tTodas(on){VIS.forEach(id=>on?SEL.add(id):SEL.delete(id));ULT=-1;pintar()}
+function limpiarSel(){SEL.clear();ULT=-1;pintar()}
+function barraSel(){const n=SEL.size,b=$('selbar');b.classList.toggle('on',n>0&&PUEDE());
+  if(n)$('seltxt').textContent=n+' '+({cuentas:n>1?'cuentas':'cuenta',clientes:n>1?'clientes':'cliente',operadores:n>1?'operadores':'operador'}[TAB]||'')+(n>1?' seleccionadas':' seleccionada')}
+function borrarSel(){borrarIds([...SEL])}
+function nombreDe(id){const m=modelo();
+  if(TAB==='cuentas'){const a=m.cs.find(x=>x.id===id);return a?((a.titular||'sin titular')+' · '+a.banco):id}
+  if(TAB==='clientes'){const c=m.cli.find(x=>x.id===id);return c?c.cliente:id}
+  const o=m.ops.find(x=>x.id===id);return o?o.nombre:id}
+function borrarIds(ids){
+  if(!ids.length)return;const tabla=TABLA();
+  const lista=ids.slice(0,12).map(i=>'• '+nombreDe(i)).join('\n')+(ids.length>12?'\n… y '+(ids.length-12)+' más':'');
+  const que={Cuentas:['esta cuenta','estas '+ids.length+' cuentas'],Clientes:['este cliente','estos '+ids.length+' clientes'],Operadores:['este operador','estos '+ids.length+' operadores']}[tabla][ids.length>1?1:0];
+  if(!confirm('¿Eliminar '+que+'?\n\n'+lista+(tabla==='Clientes'?'\n\nSus cuentas quedan disponibles.':'')+(tabla==='Operadores'?'\n\nSi todavía tiene cuentas o clientes a su nombre, va a seguir apareciendo hasta que se los cambies.':'')+'\n\nNo se puede deshacer.'))return;
+  toast('Eliminando…');
+  api('borrarVarios',tabla,ids).then(n=>{ids.forEach(i=>SEL.delete(i));cerrar();toast(n===1?'Eliminado':n+' eliminados');cargar()},e=>alert(e.message));
 }
 function etiquetar(){document.querySelectorAll('#vista table').forEach(t=>{const h=[...t.querySelectorAll('th')].map(x=>x.textContent);t.querySelectorAll('tbody tr').forEach(r=>[...r.children].forEach((td,i)=>td.setAttribute('data-l',h[i]||'')))})}
 const ADMIN=()=>!!(D&&D.yo&&D.yo.rol==='Admin');
@@ -266,7 +305,7 @@ function editarCuenta(id,clientePre){
    +'<div class="row2"><div class="f"><label>Estado</label><select id="c_est">'+opciones([{v:'Activa',t:'Activa'},{v:'A confirmar',t:'A confirmar'},{v:'Pausada',t:'Pausada'},{v:'Bloqueada',t:'Bloqueada'}],a.estado||'Activa')+'</select></div>'
    +'<div class="f"><label>¿Sirve para bot?</label><select id="c_bot">'+opciones(['Sí','No'],a.bot,'—')+'</select></div></div>'
    +'<div class="f"><label>Notas (alias, CVU, lo que sirva)</label><textarea id="c_not" rows="2">'+esc(a.notas)+'</textarea></div>'
-   +'<div class="acts">'+(id?'<button class="del" onclick="borrarDe(\'Cuentas\','+q1(id)+',\'esta cuenta\')">Borrar</button>':'')+'<span class="sp"></span><button onclick="cerrar()">Cancelar</button><button class="pri" id="btnOk" onclick="okCuenta('+q1(id||'')+')">Guardar</button></div>');
+   +'<div class="acts">'+(id?'<button class="del" onclick="borrarDe(\'Cuentas\','+q1(id)+',\'esta cuenta\')">🗑 Eliminar</button>':'')+'<span class="sp"></span><button onclick="cerrar()">Cancelar</button><button class="pri" id="btnOk" onclick="okCuenta('+q1(id||'')+')">Guardar</button></div>');
   if(!SOLO())perCambio();
 }
 function perCambio(){const p=val('c_per');$('c_lim').disabled=p==='Sin límite'||p==='';if($('c_lim').disabled)$('c_lim').value=''}
@@ -298,7 +337,7 @@ function editarCliente(id){
      +'</ul><button style="margin-top:8px" onclick="asignarCuenta('+q1(id)+')">+ Asignarle una cuenta</button></div>':'')
    +'<div class="f"><label>Cómo figura en ECOMM (de ahí sale cuánto mueve)</label><select id="k_ec">'+opciones(ecs,(h&&h.nombre)||c.ecomm,'—')+'</select></div>'
    +'<div class="f"><label>Notas</label><textarea id="k_not" rows="2">'+esc(c.notas)+'</textarea></div>'
-   +'<div class="acts">'+(id?'<button class="del" onclick="borrarDe(\'Clientes\','+q1(id)+',\'este cliente\',\' Sus cuentas quedan disponibles.\')">Borrar</button>':'')+'<span class="sp"></span><button onclick="cerrar()">Cancelar</button><button class="pri" id="btnOk" onclick="okCliente('+q1(id||'')+')">Guardar</button></div>',true);
+   +'<div class="acts">'+(id?'<button class="del" onclick="borrarDe(\'Clientes\','+q1(id)+',\'este cliente\',\' Sus cuentas quedan disponibles.\')">🗑 Eliminar</button>':'')+'<span class="sp"></span><button onclick="cerrar()">Cancelar</button><button class="pri" id="btnOk" onclick="okCliente('+q1(id||'')+')">Guardar</button></div>',true);
 }
 function okCliente(id){
   if(!val('k_cli'))return alert('Falta el nombre del cliente.');
@@ -327,7 +366,7 @@ function editarOperador(id,nombre){
    +'<div class="f"><label>Contacto (opcional)</label><input id="o_con" value="'+esc(o.contacto)+'"></div></div>'
    +(o.nombre?'<div class="f"><label>Sus cuentas</label><ul class="lst">'+(x.cuentas.length?x.cuentas.map(a=>'<li><span>'+(a.titular?esc(a.titular):'<span class="falta">titular sin cargar</span>')+' · '+esc(a.banco)+' → '+(a.cli?'<b>'+esc(a.cli.cliente)+'</b>':'<span class="tag ok">Disponible</span>')+'</span><button onclick="editarCuenta('+q1(a.id)+')">editar</button></li>').join(''):'<li><span class="s">Sin cuentas cargadas</span></li>')+'</ul></div>':'')
    +'<div class="f"><label>Notas</label><textarea id="o_not" rows="2">'+esc(o.notas)+'</textarea></div>'
-   +'<div class="acts">'+(id?'<button class="del" onclick="borrarDe(\'Operadores\','+q1(id)+',\'este operador\')">Borrar</button>':'')+'<span class="sp"></span><button onclick="cerrar()">Cancelar</button><button class="pri" id="btnOk" onclick="okOperador('+q1(id||'')+')">Guardar</button></div>',true);
+   +'<div class="acts">'+(id?'<button class="del" onclick="borrarDe(\'Operadores\','+q1(id)+',\'este operador\')">🗑 Eliminar</button>':'')+'<span class="sp"></span><button onclick="cerrar()">Cancelar</button><button class="pri" id="btnOk" onclick="okOperador('+q1(id||'')+')">Guardar</button></div>',true);
 }
 function okOperador(id){
   if(!val('o_nom'))return alert('Falta el nombre.');
@@ -402,7 +441,7 @@ function editarUsuario(email){
    +'<div class="row2"><div class="f"><label>Rol</label><select id="u_ro">'+opciones([{v:'Admin',t:'Admin (todo, también usuarios)'},{v:'Equipo',t:'Equipo (ve y edita)'},{v:'Visualizador',t:'Visualizador (solo mira)'}],u.rol)+'</select></div>'
    +'<div class="f"><label>Estado</label><select id="u_ac">'+opciones([{v:'1',t:'Activo'},{v:'0',t:'Inactivo (no puede entrar)'}],u.activo?'1':'0')+'</select></div></div>'
    +'<div class="f"><label>'+(email?'Contraseña nueva (dejala vacía para no cambiarla)':'Contraseña (mínimo 8 caracteres)')+'</label><input id="u_pw" type="text" autocomplete="off" spellcheck="false"></div>'
-   +'<div class="acts">'+(email?'<button class="del" onclick="borrarUsr('+q1(email)+')">Borrar</button>':'')+'<span class="sp"></span><button onclick="cerrar()">Cancelar</button><button class="pri" id="btnOk" onclick="okUsuario('+q1(email||'')+')">Guardar</button></div>',true,true);
+   +'<div class="acts">'+(email?'<button class="del" onclick="borrarUsr('+q1(email)+')">🗑 Eliminar</button>':'')+'<span class="sp"></span><button onclick="cerrar()">Cancelar</button><button class="pri" id="btnOk" onclick="okUsuario('+q1(email||'')+')">Guardar</button></div>',true,true);
 }
 function okUsuario(antes){
   if(!val('u_em'))return alert('Falta el correo.');
