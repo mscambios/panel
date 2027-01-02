@@ -117,13 +117,27 @@ const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;'
 const q1=s=>"'"+String(s).replace(/\\/g,'\\\\').replace(/'/g,"\\'")+"'";
 const M=n=>n>=1e6?(n/1e6).toLocaleString('es-AR',{maximumFractionDigits:n<1e7?1:0})+' M':Math.round(n/1e3).toLocaleString('es-AR')+' mil';
 const U=n=>Math.round(n).toLocaleString('es-AR');
+// Lee un número como lo escriba la persona: 1500000000 · 1.500.000.000 · 1,500,000,000 · 1.500.000,50 · 1500 millones. NaN si no se entiende.
+function leerNum(t){
+  let s=String(t==null?'':t).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\b(ars|pesos?|de)\b|\$/g,'').replace(/[\s']/g,''),x=1;
+  const u=s.match(/^([\d.,]+)(milmillones|millones|millon|mill|palos?|mm|m|mil|k)$/);
+  if(u){s=u[1];x=u[2]==='milmillones'?1e9:/^(mil|k)$/.test(u[2])?1e3:1e6}
+  if(!/^\d+([.,]\d+)*$/.test(s))return NaN;
+  const g=s.split(/[.,]/),ent=g.slice(1).every(p=>p.length===3)&&!(g.length===2&&/^0+$/.test(g[0]));
+  if(ent)return Number(g.join(''))*x;                       // todos los grupos de 3: separan miles, sean puntos o comas
+  const dec=g.pop(),ult=s[s.length-dec.length-1];
+  if(dec.length>2&&!(g.length===1&&/^0+$/.test(g[0])))return NaN;
+  if(g.slice(1).some(p=>p.length!==3)||s.slice(0,-dec.length-1).includes(ult))return NaN;
+  return Number((Number(g.join('')+'.'+dec)*x).toFixed(6));  // lo último son decimales
+}
+const conPuntos=n=>n.toLocaleString('es-AR',{maximumFractionDigits:2,useGrouping:'always'});
 const si=v=>/^s[ií]/i.test(String(v||''));
 const FALTA='<span class="falta">falta completar</span>';
 function toast(t){const e=$('toast');e.textContent=t;e.classList.add('on');setTimeout(()=>e.classList.remove('on'),2200)}
 const clave=s=>String(s||'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/\(.*?\)/g,'').replace(/[^a-z0-9]/g,'');
 
 function cargar(forzar){
-  api('obtenerDatos',!!forzar).then(d=>{const prim=!D;D=d;pintar();if(prim||TAB==='usuarios')cargarUsuarios()},e=>{$('vista').innerHTML='<div class="empty">No se pudo leer: '+esc(e.message)+'</div>'});
+  api('obtenerDatos',!!forzar).then(d=>{const prim=!D;D=d;[D.cuentas,D.clientes,D.operadores].forEach(t=>t.forEach(x=>{x.id=String(x.id);if('cliente' in x&&t===D.cuentas)x.cliente=String(x.cliente)}));pintar();if(prim||TAB==='usuarios')cargarUsuarios()},e=>{$('vista').innerHTML='<div class="empty">No se pudo leer: '+esc(e.message)+'</div>'});
 }
 
 // ── Modelo ──
@@ -298,8 +312,8 @@ function editarCuenta(id,clientePre){
   abrir('<h3>'+(id?'Editar cuenta':'Nueva cuenta')+'</h3>'
    +'<div class="f"><label>Titular (a nombre de quién está)</label><input id="c_tit" value="'+esc(a.titular)+'" placeholder="Ej.: Ivan Vivas"></div>'
    +'<div class="row2"><div class="f"><label>Banco o plataforma</label><input id="c_ban" list="bancos" value="'+esc(a.banco)+'"><datalist id="bancos">'+opciones(bancos)+'</datalist></div>'
-   +'<div class="f"><label>Límite</label><div class="row2" style="gap:6px"><select id="c_per" onchange="perCambio()">'+opciones([{v:'',t:'A completar'},{v:'Mensual',t:'Por mes'},{v:'Diario',t:'Por día'},{v:'Sin límite',t:'Sin límite'}],a.periodo||(Number(a.limite)?'Mensual':''))+'</select>'
-   +'<input id="c_lim" type="number" step="0.1" min="0" placeholder="millones de $" value="'+(a.limite?Number(a.limite)/1e6:'')+'"></div></div></div>'
+   +'<div class="f"><label>Límite</label><div class="row2" style="gap:6px;grid-template-columns:minmax(0,5fr) minmax(0,7fr)"><select id="c_per" onchange="perCambio()">'+opciones([{v:'',t:'A completar'},{v:'Mensual',t:'Por mes'},{v:'Diario',t:'Por día'},{v:'Sin límite',t:'Sin límite'}],a.periodo||(Number(a.limite)?'Mensual':''))+'</select>'
+   +'<input id="c_lim" type="text" autocomplete="off" placeholder="1.500.000.000" value="'+(Number(a.limite)?conPuntos(Number(a.limite)):'')+'" oninput="verLim()" onblur="ordenarLim()"></div><div class="nota" id="c_limv" style="margin:4px 0 0;min-height:18px"></div></div></div>'
    +'<div class="row2"><div class="f"><label>Cliente que la usa</label><select id="c_cli">'+opciones(clis,a.cliente,'Ninguno (disponible)')+'</select></div>'
    +'<div class="f"><label>Operador</label><select id="c_op">'+opciones(opsSel(a.operador),a.operador,'—')+'</select></div></div>'
    +'<div class="row2"><div class="f"><label>Estado</label><select id="c_est">'+opciones([{v:'Activa',t:'Activa'},{v:'A confirmar',t:'A confirmar'},{v:'Pausada',t:'Pausada'},{v:'Bloqueada',t:'Bloqueada'}],a.estado||'Activa')+'</select></div>'
@@ -308,13 +322,23 @@ function editarCuenta(id,clientePre){
    +'<div class="acts">'+(id?'<button class="del" onclick="borrarDe(\'Cuentas\','+q1(id)+',\'esta cuenta\')">🗑 Eliminar</button>':'')+'<span class="sp"></span><button onclick="cerrar()">Cancelar</button><button class="pri" id="btnOk" onclick="okCuenta('+q1(id||'')+')">Guardar</button></div>');
   if(!SOLO())perCambio();
 }
-function perCambio(){const p=val('c_per');$('c_lim').disabled=p==='Sin límite'||p==='';if($('c_lim').disabled)$('c_lim').value=''}
+function perCambio(){const p=val('c_per');$('c_lim').disabled=p==='Sin límite'||p==='';if($('c_lim').disabled)$('c_lim').value='';verLim()}
+function verLim(){
+  const t=val('c_lim'),n=leerNum(t),e=$('c_limv');
+  e.textContent=!t?'':isNaN(n)?'No entiendo ese número':'= $ '+conPuntos(n)+(n>=1e6?' ('+conPuntos(n/1e6)+(n===1e6?' millón)':' millones)'):'');
+}
+function ordenarLim(){const n=leerNum(val('c_lim'));if(!isNaN(n)){$('c_lim').value=conPuntos(n);verLim()}}
 function okCuenta(id){
   if(!val('c_tit')&&!val('c_ban'))return alert('Poné al menos el titular o el banco.');
   const a=D.cuentas.find(x=>x.id===id)||{};
   const per=val('c_per'),lim=per==='Sin límite'?'':val('c_lim');
-  if((per==='Mensual'||per==='Diario')&&!lim)return alert('Poné el monto del límite en millones.');
-  guardarEn('Cuentas',{id:id||'',titular:val('c_tit'),banco:val('c_ban'),tipo:a.tipo||'',bot:val('c_bot'),limite:lim?Math.round(Number(lim.replace(',','.'))*1e6):'',periodo:per,estado:val('c_est'),notas:val('c_not'),cliente:val('c_cli'),operador:val('c_op')},'Cuenta guardada');
+  const limN=lim?Math.round(leerNum(lim)):'';
+  if(per==='Mensual'||per==='Diario'){
+    if(!lim)return alert('Poné el monto del límite.');
+    if(isNaN(limN))return alert('No entiendo el límite «'+lim+'». Escribilo así: 1.500.000.000, 1500000000 o 1500 millones.');
+    if(limN<10000)return alert('El límite quedaría en $ '+conPuntos(limN)+'. Escribí el número completo (15.000.000) o «15 millones».');
+  }
+  guardarEn('Cuentas',{id:id||'',titular:val('c_tit'),banco:val('c_ban'),tipo:a.tipo||'',bot:val('c_bot'),limite:limN,periodo:per,estado:val('c_est'),notas:val('c_not'),cliente:val('c_cli'),operador:val('c_op')},'Cuenta guardada');
 }
 
 function editarCliente(id){
@@ -376,8 +400,10 @@ function okOperador(id){
 function cambiarCotiz(){
   if(SOLO())return;
   const v=prompt('Cotización para pasar de USDT a pesos (pesos por 1 USDT):',D.config.cotizacion);
-  if(!v||isNaN(Number(v.replace(',','.'))))return;
-  api('guardarCotizacion',Number(v.replace(',','.'))).then(()=>{toast('Cotización actualizada');cargar()},e=>alert(e.message));
+  if(!v)return;
+  const n=leerNum(v);
+  if(isNaN(n)||n<=0)return alert('No entiendo la cotización «'+v+'». Escribila así: 1.767 o 1767,50.');
+  api('guardarCotizacion',n).then(()=>{toast('Cotización actualizada');cargar()},e=>alert(e.message));
 }
 
 // ── Sesión ──
